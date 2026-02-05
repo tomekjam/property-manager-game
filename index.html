@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Property Manager Simulator</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #2d2d2d;
+        }
+
+        canvas {
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+            border-radius: 4px;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+</head>
+
+<body>
+
+    <script>
+        class GameScene extends Phaser.Scene {
+            constructor() {
+                super({ key: 'GameScene' });
+            }
+
+            preload() {
+                // Generating graphical assets
+                let graphics = this.make.graphics({ x: 0, y: 0, add: false });
+
+                // Player (Blue)
+                graphics.fillStyle(0x0077ff, 1);
+                graphics.fillRect(0, 0, 32, 32);
+                graphics.generateTexture('player', 32, 32);
+
+                // Ground/Platform (Grey)
+                graphics.clear();
+                graphics.fillStyle(0x666666, 1);
+                graphics.fillRect(0, 0, 32, 32);
+                graphics.generateTexture('platform', 32, 32);
+
+                // Broken Object (Red)
+                graphics.clear();
+                graphics.fillStyle(0xff0000, 1); // Red
+                graphics.fillRect(0, 0, 32, 32);
+                graphics.generateTexture('broken', 32, 32);
+
+                // Fixed Object (Green)
+                graphics.clear();
+                graphics.fillStyle(0x00ff00, 1); // Green
+                graphics.fillRect(0, 0, 32, 32);
+                graphics.generateTexture('fixed', 32, 32);
+
+                // Tenant (Purple)
+                graphics.clear();
+                graphics.fillStyle(0x9900ff, 1); // Purple
+                graphics.fillRect(0, 0, 24, 32); // Slightly thinner
+                graphics.generateTexture('tenant', 24, 32);
+            }
+
+            create() {
+                // --- Game State ---
+                this.money = 0;
+                this.satisfaction = 100;
+                this.isGameOver = false;
+
+                // --- Level Setup ---
+                this.platforms = this.physics.add.staticGroup();
+
+                // Ground
+                let ground = this.add.tileSprite(400, 584, 800, 32, 'platform');
+                this.physics.add.existing(ground, true);
+                this.platforms.add(ground);
+
+                // Platforms
+                this.createPlatform(600, 400, 200);
+                this.createPlatform(50, 250, 200);
+                this.createPlatform(750, 220, 200);
+                this.createPlatform(150, 450, 150);
+                this.createPlatform(400, 150, 300);
+
+                // --- Player Setup ---
+                this.player = this.physics.add.sprite(100, 450, 'player');
+                this.player.setBounce(0.1);
+                this.player.setCollideWorldBounds(true);
+                this.player.setDepth(1); // Render in front
+
+                this.physics.add.collider(this.player, this.platforms);
+
+                // --- Groups ---
+                this.brokenItems = this.physics.add.group({ immovable: true, allowGravity: false });
+                this.tenants = this.physics.add.group();
+
+                this.physics.add.collider(this.tenants, this.platforms);
+
+                // --- Input ---
+                this.cursors = this.input.keyboard.createCursorKeys();
+                this.interactKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+
+                // --- UI ---
+                let textStyle = { fontSize: '20px', fill: '#fff', backgroundColor: '#0008' };
+                this.moneyText = this.add.text(16, 16, 'Money: $0', textStyle);
+                this.satisfactionText = this.add.text(16, 46, 'Satisfaction: 100%', textStyle);
+                this.helpText = this.add.text(16, 76, 'ARROWS to Move, SPACE to Fix', { fontSize: '16px', fill: '#ffff00' });
+
+                // --- Spawners ---
+                // Spawn broken item every 5 seconds (was 3)
+                this.time.addEvent({
+                    delay: 5000,
+                    callback: this.spawnBrokenItem,
+                    callbackScope: this,
+                    loop: true
+                });
+
+                // Spawn tenant every 4 seconds (was 5) - more money!
+                this.time.addEvent({
+                    delay: 4000,
+                    callback: this.spawnTenant,
+                    callbackScope: this,
+                    loop: true
+                });
+
+                // Timed Loop for Satisfaction Decay
+                this.time.addEvent({
+                    delay: 1000,
+                    callback: this.decaySatisfaction,
+                    callbackScope: this,
+                    loop: true
+                });
+            }
+
+            createPlatform(x, y, width) {
+                // Helper to create scaled platform
+                let plat = this.add.tileSprite(x, y, width, 32, 'platform');
+                this.physics.add.existing(plat, true);
+                this.platforms.add(plat);
+            }
+
+            spawnBrokenItem() {
+                if (this.isGameOver) return;
+
+                // Random location (simplified)
+                let x = Phaser.Math.Between(50, 750);
+                let y = Phaser.Math.Between(100, 500);
+
+                let item = this.brokenItems.create(x, y, 'broken');
+                // Check if it overlaps with platforms, if not, try to put it on one?
+                // For simplicity, just letting them float or use physics to land
+                item.setGravityY(300);
+                item.setBounce(0.2);
+                item.setCollideWorldBounds(true);
+
+                this.physics.add.collider(item, this.platforms);
+            }
+
+            spawnTenant() {
+                if (this.isGameOver) return;
+
+                let x = Phaser.Math.Between(50, 750);
+                let tenant = this.tenants.create(x, 100, 'tenant');
+                tenant.setBounce(0.4);
+                tenant.setCollideWorldBounds(true);
+                tenant.setVelocityX(Phaser.Math.Between(-50, 50));
+            }
+
+            update() {
+                if (this.isGameOver) {
+                    return;
+                }
+
+                // --- Movement ---
+                if (this.cursors.left.isDown) {
+                    this.player.setVelocityX(-200);
+                } else if (this.cursors.right.isDown) {
+                    this.player.setVelocityX(200);
+                } else {
+                    this.player.setVelocityX(0);
+                }
+
+                if (this.cursors.up.isDown && this.player.body.touching.down) {
+                    this.player.setVelocityY(-400);
+                }
+
+                // --- Interaction: Fix Items ---
+                if (Phaser.Input.Keyboard.JustDown(this.interactKey)) {
+                    let items = this.brokenItems.getChildren();
+                    let fixedAny = false;
+
+                    // Check distance
+                    items.forEach(item => {
+                        if (item.texture.key === 'broken' && Phaser.Math.Distance.BetweenPoints(this.player, item) < 50) {
+                            item.setTexture('fixed');
+
+                            // Fix Effect
+                            this.satisfaction = Math.min(100, this.satisfaction + 20); // More satisfaction (was 15)
+                            this.money += 50; // Tips?
+                            this.updateUI();
+
+                            // Fade out and destroy
+                            this.tweens.add({
+                                targets: item,
+                                alpha: 0,
+                                duration: 1000,
+                                onComplete: () => item.destroy()
+                            });
+                            fixedAny = true;
+                        }
+                    });
+                }
+
+                // --- Interaction: Collect Rent ---
+                this.physics.overlap(this.player, this.tenants, (player, tenant) => {
+                    this.money += 100;
+                    this.updateUI();
+                    tenant.destroy(); // Tenant "pays and leaves" or just reset
+
+                    // Visual feedback
+                    let text = this.add.text(player.x, player.y - 20, '+$100', { fill: '#0f0', fontSize: '14px' });
+                    this.tweens.add({ targets: text, y: player.y - 50, alpha: 0, duration: 800, onComplete: () => text.destroy() });
+                });
+
+                // --- Tenant Logic ---
+                this.tenants.getChildren().forEach(t => {
+                    if (Math.abs(t.body.velocity.x) < 10) {
+                        // If stuck or stopped, pick new direction
+                        t.setVelocityX(Phaser.Math.Between(-50, 50));
+                    }
+                });
+            }
+
+            decaySatisfaction() {
+                if (this.isGameOver) return;
+
+                // Base decay
+                let decay = 1;
+
+                // Penalty for broken items
+                let brokenCount = 0;
+                this.brokenItems.getChildren().forEach(item => {
+                    if (item.texture.key === 'broken') brokenCount++;
+                });
+                decay += brokenCount; // Reduced penalty (was * 2)
+
+                this.satisfaction -= decay;
+                this.updateUI();
+
+                if (this.satisfaction <= 0) {
+                    this.gameOver();
+                }
+            }
+
+            updateUI() {
+                this.moneyText.setText('Money: $' + this.money);
+                this.satisfactionText.setText('Satisfaction: ' + Math.floor(this.satisfaction) + '%');
+
+                if (this.satisfaction > 50) this.satisfactionText.setColor('#fff');
+                else if (this.satisfaction > 20) this.satisfactionText.setColor('#fa0');
+                else this.satisfactionText.setColor('#f00');
+            }
+
+            gameOver() {
+                this.isGameOver = true;
+                this.physics.pause();
+                this.player.setTint(0xff0000);
+
+                let style = { fontSize: '40px', fill: '#ff0000', backgroundColor: '#000', padding: 20 };
+                let text = this.add.text(this.cameras.main.centerX, this.cameras.main.centerY, 'GAME OVER\nEVICTED!', style);
+                text.setOrigin(0.5);
+            }
+        }
+
+        const config = {
+            type: Phaser.AUTO,
+            width: 800,
+            height: 600,
+            backgroundColor: '#87CEEB', // Sky blue
+            parent: document.body,
+            physics: {
+                default: 'arcade',
+                arcade: {
+                    gravity: { y: 600 },
+                    debug: false
+                }
+            },
+            scene: [GameScene]
+        };
+
+        const game = new Phaser.Game(config);
+    </script>
+
+</body>
+
+</html>
